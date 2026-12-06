@@ -37,3 +37,12 @@
 2026-11-29 13:18:07,403 | INFO | AgenteFlotilla.Tools | [TOOL:clasificar_intencion] Exito en intento 1
 2026-11-29 13:18:07,403 | INFO | AgenteFlotilla.LangGraph | [NODO:PLANIFICADOR] Intencion='incierto' (confianza=0.529)
 2026-11-29 13:18:07,404 | INFO | AgenteFlotilla.LangGraph | [NODO:SALIDA_RAPIDA] Atendiendo intencion 'incierto'
+2026-12-04 13:12:30,904 | INFO | AgenteFlotilla.Tools | [TOOL:clasificar_intencion] Intento 1/2 (timeout=5.0s)
+2026-12-04 13:12:31,000 | INFO | AgenteFlotilla.Tools | [TOOL:clasificar_intencion] Exito en intento 1
+2026-12-04 13:12:31,012 | INFO | AgenteFlotilla.Tools | [TOOL:evaluar_sbr] Intento 1/2 (timeout=5.0s)
+2026-12-04 13:12:31,015 | INFO | AgenteFlotilla.Tools | [TOOL:evaluar_sbr] Exito en intento 1
+2026-12-04 13:12:31,060 | INFO | AgenteFlotilla.LangGraph | [NODO:PLANIFICADOR] Evaluando mensaje: 'Dame una receta de pizza'
+2026-12-04 13:12:31,062 | INFO | AgenteFlotilla.Tools | [TOOL:clasificar_intencion] Intento 1/2 (timeout=5.0s)
+2026-12-04 13:12:31,067 | INFO | AgenteFlotilla.Tools | [TOOL:clasificar_intencion] Exito en intento 1
+2026-12-04 13:12:31,068 | INFO | AgenteFlotilla.LangGraph | [NODO:PLANIFICADOR] Intencion='incierto' (confianza=0.529)
+2026-12-04 13:12:31,070 | INFO | AgenteFlotilla.LangGraph | [NODO:SALIDA_RAPIDA] Atendiendo intencion 'incierto'

@@ -1,7 +1,6 @@
 
 """
 SCRUM-43: Implementacion y comparacion de BFS y DFS sobre el espacio de estados
-de planificacion.
 """
 from collections import deque
 import time
