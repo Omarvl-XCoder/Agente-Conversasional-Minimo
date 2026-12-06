@@ -154,5 +154,7 @@ docker compose up
 #Para apagar los servicios y liberar los puertos de red:
 docker compose down
 ```
+## Despliegue en Producción (Google Cloud Run)
+
 
 ---

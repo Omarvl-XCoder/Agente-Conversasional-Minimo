@@ -10,36 +10,10 @@ from typing import List, Optional
 
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from langchain_core.messages import HumanMessage, AIMessage
+from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 
-# Módulos del Entregable 2: Reglas (SBR), Probabilidad (Bayes) y Memoria Semántica (RAG)
-from motor_sbr import motor_reglas
-from bayes_router import clasificador
-from rag.retriever import SupabaseRetriever, formatear_contexto
+from logic import herramienta_analisis_pln
 
-# Configuración de logs en consola y archivo físico (force=True para no ser ignorado por Uvicorn)
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-    handlers=[
-        logging.StreamHandler(sys.stdout),
-        logging.FileHandler("ejecucion_agente.log", encoding="utf-8")
-    ],
-    force=True
-)
-logger = logging.getLogger("AgenteFlotilla")
-
-# Conectar con el retriever real de Supabase (SCRUM-27)
-try:
-    retriever_rag = SupabaseRetriever(k=3)
-    RAG_DISPONIBLE = True
-except Exception as e:
-    logger.error(f"Error inicializando SupabaseRetriever: {e}")
-    retriever_rag = None
-    RAG_DISPONIBLE = False
-
-# Cargar variables de entorno (tu API_KEY_GROQ)
 load_dotenv()
 
 # ==========================================
@@ -127,7 +101,6 @@ def ruta_raiz():
 # ==========================================
 @app.post("/chat", response_model=RespuestaChat)
 async def endpoint_chat(peticion: PeticionChat):
-    # a) Convertir el historial al formato de LangChain
     memoria_langchain = []
     for msg in peticion.historial:
         if msg.rol == "usuario":
@@ -135,85 +108,25 @@ async def endpoint_chat(peticion: PeticionChat):
         elif msg.rol == "asistente":
             memoria_langchain.append(AIMessage(content=msg.contenido))
 
-    # b) Razonamiento probabilístico (Bayes): clasificar la intención
-    clasif = clasificador.clasificar(peticion.mensaje)
-    logger.info(
-        "[BAYES] mensaje=%r | palabras=%s | probs=%s | decision=%s (confianza=%s)",
-        peticion.mensaje, clasif["palabras_usadas"], clasif["probabilidades"],
-        clasif["intencion"], clasif["confianza"],
-    )
-
-    # c) Sistema Basado en Reglas (SBR): evaluar hechos y disparar reglas determinísticas
-    resultado_sbr = motor_reglas.inferir(peticion.mensaje)
-    texto_reglas = (
-        "\n".join(resultado_sbr["directivas_negocio"])
-        if resultado_sbr["directivas_negocio"]
-        else "Ninguna regla crítica activada para este mensaje."
-    )
-    logger.info(
-        "[SBR] hechos=%s | reglas_activadas=%s",
-        resultado_sbr["hechos"], resultado_sbr["reglas_activadas"]
-    )
-
-    # d) Memoria Semántica (RAG): recuperar fragmentos relevantes desde Supabase
-    # d) Memoria Semántica (RAG): recuperar fragmentos relevantes desde Supabase
-    texto_rag = "Sin contexto documental adicional."
-    if clasif["intencion"] != "fuera_de_dominio" and retriever_rag is not None:
-        try:
-            logger.info("[RAG] Consultando base de datos vectorial en Supabase...")
-            docs = retriever_rag.invoke(peticion.mensaje)
-            if docs:
-                texto_rag = formatear_contexto(docs)
-                logger.info(
-                    "[RAG] %d fragmentos recuperados de Supabase (fuentes=%s)",
-                    len(docs), [d.metadata.get("fuente") for d in docs]
-                )
-            else:
-                logger.info("[RAG] La consulta no arrojó fragmentos coincidentes.")
-        except Exception as e:
-            logger.error(f"[RAG] Error consultando el retriever: {e}")
-    else:
-        logger.info("[RAG] Omitido por clasificador o retriever no inicializado.")
-
-    # e) Pasar todos los componentes integrados al agente de LangChain
     resultado = await cadena.ainvoke({
         "historial": memoria_langchain,
-        "entrada": peticion.mensaje,
-        "nota_ruta": NOTAS_RUTA.get(clasif["intencion"], NOTAS_RUTA["incierto"]),
-        "reglas_sbr": texto_reglas,
-        "contexto_rag": texto_rag,
+        "entrada": peticion.mensaje
     })
 
-    # f) Persistir conversación y mensajes en el microservicio de gestión (Django DRF)
-    URL_DJANGO = "http://django-service:8001/api"
-    conv_id = peticion.conversacion_id
+    if resultado.tool_calls:
+        for tool_call in resultado.tool_calls:
+            if tool_call["name"] == "herramienta_analisis_pln":
+                texto_a_analizar = tool_call["args"]["texto_usuario"]
+                
+                resultado_pln = herramienta_analisis_pln.invoke(texto_a_analizar)
+                
+                mensaje_herramienta = HumanMessage(
+                    content=f"El análisis PLN del mensaje es: {resultado_pln}. Responde al usuario de forma natural basándote en esto."
+                )
+                
+                respuesta_final = await llm.ainvoke(
+                    memoria_langchain + [HumanMessage(content=peticion.mensaje), mensaje_herramienta]
+                )
+                return RespuestaChat(respuesta=respuesta_final.content)
 
-    try:
-        if not conv_id:
-            res_conv = requests.post(f"{URL_DJANGO}/conversaciones/", json={})
-            if res_conv.status_code == 201:
-                conv_id = res_conv.json().get("id")
-
-        if conv_id:
-            requests.post(f"{URL_DJANGO}/mensajes/", json={
-                "conversacion": conv_id,
-                "rol": "usuario",
-                "contenido": peticion.mensaje
-            })
-
-            requests.post(f"{URL_DJANGO}/mensajes/", json={
-                "conversacion": conv_id,
-                "rol": "agente",
-                "contenido": resultado.content
-            })
-    except Exception as e:
-        logger.error(f"Error conectando con el microservicio de gestión: {e}")
-
-    # g) Devolver la respuesta al frontend junto con metadatos de razonamiento
-    return RespuestaChat(
-        respuesta=resultado.content,
-        conversacion_id=conv_id,
-        intencion=clasif["intencion"],
-        confianza=clasif["confianza"],
-        reglas_activadas=resultado_sbr["reglas_activadas"],
-    )
+    return RespuestaChat(respuesta=resultado.content)

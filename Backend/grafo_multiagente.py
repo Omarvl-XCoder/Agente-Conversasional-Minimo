@@ -9,6 +9,7 @@ from typing import List, Literal, Optional, TypedDict
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
+from functools import lru_cache
 
 from herramientas_agente import (
     tool_analizar_pln,
@@ -178,6 +179,10 @@ def enrutar_por_intencion(
     if intencion == "info_fatiga":
         return "agente_rag"
     return "agente_salida_rapida"
+
+@lru_cache(maxsize=128)
+def consultar_grafo_con_cache(mensaje: str) -> dict:
+    return grafo_agente.invoke({"mensaje_usuario": mensaje, "ruta_ejecutada": []})
 
 
 # 4. CONSTRUCCION Y COMPILACION DEL GRAFO
