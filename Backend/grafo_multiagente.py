@@ -121,7 +121,7 @@ def agente_sintetizador(state: EstadoMultiagente) -> dict:
 
     try:
         llm = ChatGroq(
-            model=os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"),
+            model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
             temperature=0.2,
             max_tokens=300,
         )
