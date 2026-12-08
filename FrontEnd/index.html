@@ -1,243 +1,743 @@
-import asyncio
-import logging
-import os
-from typing import List, Optional
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agente Conversacional</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --sky:#4FB3F5;
+    --blue:#2458E0;
+    --indigo:#3246D8;
+    --deep:#1B2B85;
+    --ink:#0E1744;
+    --ink-soft:#2E3A68;
+    --amber:#F59E0B;
+    --glass-border:rgba(255,255,255,0.65);
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{
+    margin:0;
+    font-family:'Inter',system-ui,sans-serif;
+    min-height:100%;
+    color:var(--ink);
+    position:relative;
+    overflow-x:hidden;
+    background:linear-gradient(135deg,#C9E2FA 0%, #B4CEF6 40%, #9FBBF0 70%, #8EAAE8 100%);
+  }
 
-from dotenv import load_dotenv
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+  /* --- Fondo vibrante: blobs de color azul + textura de puntos --- */
+  .bg-blob{
+    position:fixed; border-radius:50%;
+    filter:blur(75px); opacity:.55; z-index:0; pointer-events:none;
+    animation:drift 16s ease-in-out infinite;
+  }
+  .bg-blob.b1{ width:520px; height:520px; top:-140px; left:-120px; background:#2FA3EE; }
+  .bg-blob.b2{ width:460px; height:460px; top:8%; right:-140px; background:#3552F0; animation-delay:2s; }
+  .bg-blob.b3{ width:440px; height:440px; bottom:-170px; left:22%; background:#4A8DEB; animation-delay:4s; }
+  @keyframes drift{
+    0%,100%{ transform:translate(0,0) scale(1); }
+    50%{ transform:translate(24px,-18px) scale(1.06); }
+  }
+  .dots{
+    position:fixed; inset:0; z-index:0; pointer-events:none;
+    background-image:radial-gradient(rgba(14,23,68,0.18) 1.3px, transparent 1.3px);
+    background-size:26px 26px;
+    mask-image:radial-gradient(circle at 50% 40%, black 0%, transparent 75%);
+  }
 
-from langchain_groq import ChatGroq
-from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from langchain_core.messages import HumanMessage, AIMessage
+  /* ---- Página anfitriona ---- */
+  .host{
+    position:relative; z-index:1;
+    max-width:980px;
+    margin:0 auto;
+    padding:90px 24px 160px;
+    display:flex;
+    align-items:center;
+    gap:36px;
+  }
+  .host-text{ transition:transform .5s cubic-bezier(.2,.8,.2,1); }
+  .mascot-wrap{ transition:transform .65s cubic-bezier(.2,.8,.2,1); }
+  body.chat-open .host-text{ transform:translateX(var(--text-x,0px)); }
+  body.chat-open .mascot-wrap{ transform:translate(var(--mascot-x,0px), var(--mascot-y,0px)); }
+  @media (prefers-reduced-motion:reduce){
+    .host-text, .mascot-wrap{ transition:none; }
+  }
+  @media (max-width:720px){
+    .host{ flex-direction:column; text-align:center; padding-top:60px; }
+    .host p{ max-width:100%; }
+  }
 
-from grafo_multiagente import grafo_agente
-from orquestador_langchain import ejecutar_agente_langchain
-from herramientas_agente import (
-    tool_analizar_pln,
-    tool_clasificar_intencion,
-    tool_consultar_rag,
-    tool_evaluar_sbr,
-)
+  .host-text{ flex:1; min-width:260px; }
+  .host .tag{
+    display:inline-flex; align-items:center; gap:6px;
+    font-size:13.5px; font-weight:700; color:var(--deep);
+    border:1px solid rgba(36,88,224,0.45);
+    padding:6px 14px; border-radius:100px; margin-bottom:18px;
+    background:rgba(255,255,255,0.55);
+    backdrop-filter:blur(6px);
+  }
+  .host h1{
+    font-family:'Space Grotesk',sans-serif;
+    font-size:clamp(34px,4.6vw,56px);
+    line-height:1.1; margin:0 0 20px; font-weight:700; letter-spacing:-0.5px;
+    background:linear-gradient(120deg, #0A1038 0%, #0E1744 35%, #1B3FC4 75%, #2A4EE0 100%);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    filter:drop-shadow(0 2px 6px rgba(255,255,255,0.45));
+  }
+  .host p{ color:#1B2756; font-size:18px; font-weight:500; line-height:1.7; max-width:46ch; margin:0; }
 
-load_dotenv()
+  .hint{
+    display:inline-flex; align-items:center; gap:8px;
+    margin-top:16px;
+    padding:9px 15px;
+    border-radius:100px;
+    background:rgba(255,255,255,0.6);
+    border:1px solid rgba(255,255,255,0.8);
+    box-shadow:0 4px 14px rgba(37,65,178,0.12);
+    font-size:13.5px; font-weight:700; color:var(--deep);
+  }
+  .hint svg{ width:15px; height:15px; flex-shrink:0; }
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-)
-logger = logging.getLogger("AgenteFlotilla.API")
+  /* ---- Mascota: auto somnoliento ---- */
+  .mascot-wrap{
+    flex-shrink:0; width:220px; height:200px;
+    display:flex; align-items:center; justify-content:center; position:relative;
+  }
+  .mascot-wrap svg{
+    width:100%; height:100%;
+    animation:float 4.5s ease-in-out infinite;
+    filter:drop-shadow(0 18px 26px rgba(37,65,178,0.32));
+  }
+  @keyframes float{
+    0%,100%{ transform:translateY(0) rotate(-1.2deg); }
+    50%{ transform:translateY(-12px) rotate(1.2deg); }
+  }
+  .sparkle{ animation:twinkle 2.2s ease-in-out infinite; transform-origin:center; }
+  .sparkle.s2{ animation-delay:.5s; }
+  .sparkle.s3{ animation-delay:1s; }
+  @keyframes twinkle{
+    0%,100%{ opacity:.35; transform:scale(.7); }
+    50%{ opacity:1; transform:scale(1.1); }
+  }
 
-# ==========================================
-# 1. CREACIÓN DEL MICROSERVICIO (FastAPI)
-# ==========================================
-app = FastAPI(title="Agente Conversacional (LangChain + LangGraph + MCP)")
+  /* ---- Botón flotante ---- */
+  .launcher{
+    position:fixed; right:26px; bottom:26px; width:62px; height:62px;
+    border-radius:50%; border:none; cursor:pointer;
+    background:linear-gradient(135deg, var(--sky), var(--blue) 60%, var(--indigo));
+    box-shadow:0 14px 30px -6px rgba(59,130,246,0.55), 0 0 0 6px rgba(255,255,255,0.5);
+    display:flex; align-items:center; justify-content:center; z-index:60;
+    transition:transform .25s ease;
+  }
+  .launcher:hover{ transform:translateY(-2px) scale(1.05); }
+  .launcher svg{ width:26px; height:26px; }
+  .launcher .ping{ position:absolute; inset:0; border-radius:50%; animation:ping 2.6s ease-out infinite; }
+  @keyframes ping{
+    0%{ box-shadow:0 0 0 0 rgba(59,130,246,0.45); }
+    70%{ box-shadow:0 0 0 18px rgba(59,130,246,0); }
+    100%{ box-shadow:0 0 0 0 rgba(59,130,246,0); }
+  }
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+  /* ---- Panel de chat: vidrio esmerilado ---- */
+  .chat-panel{
+    position:fixed; right:32px; bottom:98px;
+    width:clamp(460px, 48vw, 780px);
+    max-width:calc(100vw - 110px);
+    height:min(800px, calc(100vh - 120px));
+    background:linear-gradient(165deg, rgba(255,255,255,0.72), rgba(255,255,255,0.42));
+    backdrop-filter:blur(26px) saturate(180%);
+    -webkit-backdrop-filter:blur(26px) saturate(180%);
+    border:1px solid var(--glass-border);
+    border-radius:24px;
+    box-shadow:0 30px 70px -18px rgba(37,65,178,0.4), inset 0 1px 0 rgba(255,255,255,0.7);
+    display:flex; flex-direction:column; overflow:hidden;
+    z-index:55;
+    transform-origin:bottom right;
+    transform:scale(.92) translateY(12px);
+    opacity:0; pointer-events:none;
+    transition:transform .3s cubic-bezier(.2,.8,.2,1), opacity .22s ease, width .3s ease;
+  }
+  .chat-panel.open{ transform:scale(1) translateY(0); opacity:1; pointer-events:auto; }
 
-# ==========================================
-# 2. CONFIGURACIÓN DEL AGENTE CLÁSICO (LangChain + Groq)
-# ==========================================
-llm = ChatGroq(
-    groq_api_key=os.getenv("API_KEY_GROQ") or os.getenv("GROQ_API_KEY"),
-    model_name=os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"),
-    temperature=0.2,
-    max_tokens=450,
-)
+  .chat-header{
+    display:flex; align-items:center; gap:12px;
+    padding:16px 18px 14px;
+    border-bottom:1px solid rgba(22,32,74,0.08);
+    background:rgba(255,255,255,0.35);
+    flex-shrink:0;
+  }
+  .orb{
+    width:36px; height:36px; border-radius:50%; flex-shrink:0;
+    background:radial-gradient(circle at 32% 28%, #fff, var(--sky) 35%, var(--indigo) 85%);
+    box-shadow:0 0 16px rgba(59,130,246,0.5);
+  }
+  .orb.thinking{ animation:breathe 1.4s ease-in-out infinite; }
+  @keyframes breathe{
+    0%,100%{ transform:scale(1); box-shadow:0 0 14px rgba(59,130,246,0.4); }
+    50%{ transform:scale(1.12); box-shadow:0 0 24px rgba(79,107,255,0.7); }
+  }
+  .chat-header .titles{ flex:1; min-width:0; }
+  .chat-header h2{ font-family:'Space Grotesk',sans-serif; font-size:15.5px; margin:0; font-weight:600; color:var(--ink); }
+  .chat-header .status{ display:flex; align-items:center; gap:6px; font-size:12.5px; color:var(--ink-soft); margin-top:2px; }
+  .status .dot{ width:6px; height:6px; border-radius:50%; background:#22C55E; box-shadow:0 0 6px #22C55E; flex-shrink:0; }
 
-prompt = ChatPromptTemplate.from_messages([
-    ("system", """Eres el copiloto inteligente de monitoreo de fatiga y gestión de flotillas, desarrollado con LangChain y FastAPI sobre Groq.
+  .header-actions{ display:flex; align-items:center; gap:6px; flex-shrink:0; }
+  .chat-header .icon-btn{
+    background:transparent; border:none; color:var(--ink-soft); cursor:pointer;
+    padding:6px; border-radius:8px; display:flex; align-items:center; justify-content:center;
+    transition:background .15s ease, color .15s ease;
+  }
+  .chat-header .icon-btn:hover{ background:rgba(22,32,74,0.06); color:var(--ink); }
+  .chat-header .icon-btn.muted{ color:#94A3B8; }
 
-REGLAS DE COMPORTAMIENTO:
-- Responde siempre en español, de forma clara, concisa y práctica (piensa que el conductor puede escucharte en voz alta).
-- Si recibes DIRECTIVAS DEL SISTEMA BASADO EN REGLAS (SBR), cúmplelas obligatoriamente.
-- Si recibes CONTEXTO RECUPERADO DE LA BASE VECTORIAL (RAG), úsalo para fundamentar tu respuesta.
-- No inventes protocolos ni datos que no estén en el contexto."""),
-    ("system", "ENRUTAMIENTO BAYESIANO: {nota_ruta}"),
-    ("system", "ANÁLISIS PLN: {analisis_pln}"),
-    ("system", "DIRECTIVAS DEL SISTEMA BASADO EN REGLAS (SBR):\n{reglas_sbr}"),
-    ("system", "CONTEXTO RECUPERADO DE LA BASE VECTORIAL (RAG):\n{contexto_rag}"),
-    MessagesPlaceholder(variable_name="historial"),
-    ("human", "{entrada}"),
-])
+  /* ---- Switch de modo (Multiagente / MCP / Clásico) ---- */
+  .mode-switch{
+    display:inline-flex; align-items:center; gap:6px;
+    padding:5px 10px 5px 8px; border-radius:100px;
+    border:1px solid rgba(36,88,224,0.28);
+    background:rgba(255,255,255,0.65); color:var(--ink);
+    font-family:'Inter',sans-serif; font-size:11.5px; font-weight:600;
+    cursor:pointer; transition:all .2s ease; white-space:nowrap;
+  }
+  .mode-switch:hover{ background:rgba(255,255,255,0.92); }
+  .mode-switch .pill{
+    width:26px; height:15px; border-radius:100px; position:relative;
+    background:#94A3B8; transition:background .2s ease; flex-shrink:0;
+  }
+  .mode-switch .pill::after{
+    content:""; position:absolute; top:2px; left:2px;
+    width:11px; height:11px; border-radius:50%; background:#fff;
+    transition:transform .2s ease;
+  }
+  .mode-switch.is-graph{
+    border-color:rgba(36,88,224,0.55); background:rgba(36,88,224,0.12); color:var(--deep);
+  }
+  .mode-switch.is-graph .pill{ background:var(--blue); }
+  .mode-switch.is-graph .pill::after{ transform:translateX(11px); }
 
-# Cadena principal de LangChain (LCEL)
-cadena = prompt | llm
+  .chat-body{
+    flex:1; overflow-y:auto; padding:20px 20px;
+    display:flex; flex-direction:column; gap:14px;
+    scrollbar-width:thin; scrollbar-color:rgba(79,107,255,0.3) transparent;
+  }
+  .chat-body::-webkit-scrollbar{ width:6px; }
+  .chat-body::-webkit-scrollbar-thumb{ background:rgba(79,107,255,0.25); border-radius:10px; }
 
-NOTAS_RUTA = {
-    "info_fatiga": "La consulta es conceptual sobre fatiga al conducir. Responde de forma educativa y clara.",
-    "alerta_flotilla": "La consulta trata de una alerta real de un conductor o unidad. Responde con pasos de acción concretos e inmediatos.",
-    "fuera_de_dominio": "La consulta está fuera del dominio de fatiga en flotillas. Indica amablemente que tu especialidad es la fatiga al volante y ofrece ayuda en ese tema.",
-    "incierto": "La intención no es completamente clara o es un saludo. Responde cordialmente y ofrece ayuda sobre alertas de fatiga o descanso al volante.",
-}
+  .welcome{ text-align:center; padding:14px 6px 6px; max-width:420px; margin:0 auto; }
+  .welcome .orb{ width:52px; height:52px; margin:0 auto 14px; }
+  .welcome h3{ font-family:'Space Grotesk',sans-serif; font-size:19px; margin:0 0 6px; color:var(--ink); }
+  .welcome p{ font-size:14.5px; color:var(--ink-soft); margin:0 0 18px; line-height:1.6; }
 
+  .chips{ display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
+  .chip{
+    font-size:13.5px; color:var(--ink);
+    background:rgba(255,255,255,0.65);
+    border:1px solid rgba(255,255,255,0.8);
+    padding:8px 13px; border-radius:100px; cursor:pointer; text-align:left;
+    box-shadow:0 2px 8px rgba(37,65,178,0.08);
+    transition:background .15s ease, transform .15s ease;
+  }
+  .chip:hover{ background:rgba(255,255,255,0.9); transform:translateY(-1px); }
 
-# ==========================================
-# 3. MODELOS DE DATOS PARA LA API (Pydantic)
-# ==========================================
-class MensajeHistorial(BaseModel):
-    rol: str  # "usuario" o "asistente"
-    contenido: str
+  .msg-row{ display:flex; gap:10px; align-items:flex-end; }
+  .msg-row.user{ flex-direction:row-reverse; }
+  .msg-row .avatar{
+    width:26px; height:26px; border-radius:50%; flex-shrink:0;
+    background:radial-gradient(circle at 32% 28%, #fff, var(--sky) 35%, var(--indigo) 85%);
+  }
+  .msg-col{ display:flex; flex-direction:column; max-width:74%; gap:4px; }
+  .msg-row.user .msg-col{ align-items:flex-end; }
+  .bubble{
+    padding:10px 14px; border-radius:16px;
+    font-size:15px; line-height:1.55; white-space:pre-wrap; word-wrap:break-word;
+  }
+  .msg-row.assistant .bubble{
+    background:rgba(255,255,255,0.65); border:1px solid rgba(255,255,255,0.8);
+    color:var(--ink); border-bottom-left-radius:4px;
+  }
+  .msg-row.user .bubble{
+    background:linear-gradient(135deg, var(--blue), var(--indigo));
+    color:#fff; border-bottom-right-radius:4px;
+  }
+  .msg-row.error .bubble{
+    background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.4); color:#92610A;
+  }
+  .trace-tag{
+    font-size:11px; color:var(--ink-soft); opacity:0.85;
+    padding:2px 8px; border-radius:8px;
+    background:rgba(255,255,255,0.45); align-self:flex-start;
+  }
 
+  .typing{ display:flex; gap:5px; align-items:center; padding:4px 2px; }
+  .typing span{ width:6px; height:6px; border-radius:50%; background:var(--indigo); animation:bounce 1.2s infinite ease-in-out; }
+  .typing span:nth-child(2){ animation-delay:.15s; }
+  .typing span:nth-child(3){ animation-delay:.3s; }
+  @keyframes bounce{
+    0%,60%,100%{ transform:translateY(0); opacity:.5; }
+    30%{ transform:translateY(-5px); opacity:1; }
+  }
 
-class PeticionChat(BaseModel):
-    mensaje: str
-    historial: Optional[List[MensajeHistorial]] = []
-    conversacion_id: Optional[int] = None
+  .chat-footer{ padding:12px 18px 16px; border-top:1px solid rgba(22,32,74,0.08); flex-shrink:0; }
+  .input-row{
+    display:flex; align-items:flex-end; gap:8px;
+    background:rgba(255,255,255,0.6); border:1px solid rgba(255,255,255,0.8);
+    border-radius:16px; padding:8px 8px 8px 14px;
+  }
+  .input-row textarea{
+    flex:1; resize:none; border:none; outline:none; background:transparent; color:var(--ink);
+    font-family:'Inter',sans-serif; font-size:15px; line-height:1.5; max-height:100px; padding:4px 0;
+  }
+  .input-row textarea::placeholder{ color:#8C96B8; }
 
+  .mic-btn{
+    width:34px; height:34px; border-radius:50%; border:none; flex-shrink:0;
+    background:rgba(36,88,224,0.12); color:var(--blue);
+    display:flex; align-items:center; justify-content:center;
+    cursor:pointer; transition:background .15s ease, transform .15s ease, color .15s ease;
+  }
+  .mic-btn:hover{ background:rgba(36,88,224,0.2); transform:scale(1.06); }
+  .mic-btn.listening{
+    background:#EF4444; color:#fff;
+    animation:mic-pulse 1.2s infinite;
+  }
+  .mic-btn svg{ width:17px; height:17px; }
+  @keyframes mic-pulse{
+    0%{ box-shadow:0 0 0 0 rgba(239,68,68,0.55); }
+    70%{ box-shadow:0 0 0 10px rgba(239,68,68,0); }
+    100%{ box-shadow:0 0 0 0 rgba(239,68,68,0); }
+  }
 
-class RespuestaChat(BaseModel):
-    respuesta: str
-    conversacion_id: Optional[int] = None
-    intencion: Optional[str] = None
-    confianza: Optional[float] = None
-    reglas_activadas: Optional[List[str]] = []
-    ruta_ejecutada: Optional[List[str]] = []
+  .send-btn{
+    width:34px; height:34px; border-radius:50%; border:none; flex-shrink:0;
+    background:linear-gradient(135deg, var(--blue), var(--indigo));
+    display:flex; align-items:center; justify-content:center;
+    cursor:pointer; transition:transform .15s ease, opacity .15s ease;
+  }
+  .send-btn:disabled{ opacity:.4; cursor:not-allowed; }
+  .send-btn:not(:disabled):hover{ transform:scale(1.06); }
+  .send-btn svg{ width:16px; height:16px; }
+  .footnote{ text-align:center; font-size:11px; color:#8C96B8; margin:10px 0 0; letter-spacing:.2px; }
 
+  @media (max-width:480px){
+    .chat-panel{ right:12px; left:12px; width:auto; max-width:none; bottom:92px; }
+    .launcher{ right:16px; bottom:16px; }
+  }
+</style>
+</head>
+<body>
 
-class RespuestaMCP(BaseModel):
-    respuesta: str
-    herramientas_usadas: List[str] = []
+  <div class="bg-blob b1"></div>
+  <div class="bg-blob b2"></div>
+  <div class="bg-blob b3"></div>
+  <div class="dots"></div>
 
+  <!-- Contenido de referencia de la página anfitriona -->
+  <div class="host" id="hostContent">
+    <div class="host-text">
+      <span class="tag">🌙 Monitoreo de fatiga &amp; asistencia nocturna</span>
+      <h1>Un copiloto que no se cansa cuando tú sí.</h1>
+      <p>Este agente conversacional acompaña al sistema de gestión de flotillas: resuelve dudas, explica alertas de fatiga y está disponible por texto o voz a cualquier hora del turno.</p>
+      <div class="hint">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-11.9 7.8L4 21l1.7-5.1A8.5 8.5 0 1 1 21 11.5Z"/></svg>
+        Abre el chat desde el ícono inferior derecho
+      </div>
+    </div>
 
-@app.get("/")
-def ruta_raiz():
-    return {
-        "estado": "Servidor activo",
-        "rutas": ["/chat", "/chat-langgraph", "/chat-mcp"],
-        "mensaje": "Agente de Flotillas (FastAPI + LangChain + LangGraph Multiagente + MCP)",
+    <div class="mascot-wrap">
+      <svg viewBox="0 0 240 200" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="carGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#4FB3F5"/>
+            <stop offset="55%" stop-color="#3246D8"/>
+            <stop offset="100%" stop-color="#16246F"/>
+          </linearGradient>
+          <linearGradient id="capGrad2" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#FFE9A8"/>
+            <stop offset="100%" stop-color="#FBBF24"/>
+          </linearGradient>
+        </defs>
+
+        <g class="sparkle s1" fill="#FBBF24">
+          <path d="M198 34 l3 8 8 3 -8 3 -3 8 -3 -8 -8 -3 8 -3 Z"/>
+        </g>
+        <g class="sparkle s2" fill="#5FA3F7">
+          <path d="M26 58 l2.5 6.5 6.5 2.5 -6.5 2.5 -2.5 6.5 -2.5 -6.5 -6.5 -2.5 6.5 -2.5 Z"/>
+        </g>
+        <g class="sparkle s3" fill="#FBBF24">
+          <text x="150" y="46" font-family="Space Grotesk, sans-serif" font-size="20" font-weight="700" fill="#FBBF24">z</text>
+        </g>
+        <g class="sparkle s2" style="animation-delay:.8s">
+          <text x="168" y="34" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="700" fill="#FBBF24">z</text>
+        </g>
+
+        <path d="M70 40c-5-8 1-17 10-18-7 7-5 17 4 20-6 3-11 2-14-2Z" fill="url(#capGrad2)"/>
+        <circle cx="76" cy="152" r="19" fill="#0E1744"/>
+        <circle cx="76" cy="152" r="7" fill="#7A90F2"/>
+        <circle cx="168" cy="152" r="19" fill="#0E1744"/>
+        <circle cx="168" cy="152" r="7" fill="#7A90F2"/>
+        <path d="M24 138c-4-24 14-38 34-40l18-2c6-28 24-46 54-46 32 0 52 20 56 46l10 2c20 3 34 18 30 40-2 12-12 20-24 20H48c-12 0-22-8-24-20Z" fill="url(#carGrad)"/>
+        <path d="M92 54c4-16 16-26 34-26 20 0 32 12 36 26 1 4-2 8-6 8h-58c-4 0-7-4-6-8Z" fill="#E8F3FF" opacity=".85"/>
+        <circle cx="94" cy="112" r="9" fill="#0E1744"/>
+        <path d="M138 112c6-4 14-4 20 0" stroke="#0E1744" stroke-width="4.5" stroke-linecap="round" fill="none"/>
+        <circle cx="96.5" cy="109" r="2.3" fill="#fff"/>
+        <path d="M104 126c6 6 16 6 22 0" stroke="#0E1744" stroke-width="4" stroke-linecap="round" fill="none"/>
+      </svg>
+    </div>
+  </div>
+
+  <!-- Botón flotante -->
+  <button class="launcher" id="launcherBtn" aria-label="Abrir chat">
+    <span class="ping"></span>
+    <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 11.5a8.5 8.5 0 0 1-11.9 7.8L4 21l1.7-5.1A8.5 8.5 0 1 1 21 11.5Z"/>
+    </svg>
+  </button>
+
+  <!-- Panel de chat -->
+  <section class="chat-panel" id="chatPanel" aria-hidden="true">
+    <header class="chat-header">
+      <div class="orb" id="headerOrb"></div>
+      <div class="titles">
+        <h2>Agente Conversacional</h2>
+        <div class="status"><span class="dot"></span> <span id="modeStatusText">LangGraph Multiagente</span></div>
+      </div>
+      <div class="header-actions">
+        <button class="mode-switch is-graph" id="modeSwitch" type="button" title="Cambiar motor: Multiagente (LangGraph) / MCP / Clásico (LangChain)">
+          <span class="pill"></span>
+          <span id="modeSwitchLabel">Multiagente</span>
+        </button>
+        <button class="icon-btn" id="audioBtn" aria-label="Activar o silenciar voz" title="Lectura en voz alta activada">
+          <svg id="audioIconOn" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+          </svg>
+          <svg id="audioIconOff" style="display:none" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <line x1="23" y1="9" x2="17" y2="15"/>
+            <line x1="17" y1="9" x2="23" y2="15"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="closeBtn" aria-label="Cerrar chat">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="chat-body" id="chatBody">
+      <div class="welcome" id="welcomeState">
+        <div class="orb"></div>
+        <h3>¿En qué te ayudo hoy?</h3>
+        <p>Escríbeme o toca el micrófono para hablar sin soltar el volante.</p>
+        <div class="chips">
+          <button class="chip" data-q="¿Qué es la fatiga al volante y cómo se detecta?">¿Qué es la fatiga al volante?</button>
+          <button class="chip" data-q="¿Cómo puedo prevenir la somnolencia mientras conduzco?">Prevenir la somnolencia</button>
+          <button class="chip" data-q="La unidad 5 tiene alerta de parpadeo y el conductor tiene sueño tras 6 horas manejando">Simular alerta de fatiga</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="chat-footer">
+      <div class="input-row">
+        <textarea id="chatInput" rows="1" placeholder="Escribe o toca el micrófono..."></textarea>
+        <button class="mic-btn" id="micBtn" type="button" aria-label="Tocar para hablar" title="Tocar para hablar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+            <line x1="12" y1="19" x2="12" y2="23"/>
+            <line x1="8" y1="23" x2="16" y2="23"/>
+          </svg>
+        </button>
+        <button class="send-btn" id="sendBtn" aria-label="Enviar mensaje">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 18-8-8 18-2-8-8-2Z"/></svg>
+        </button>
+      </div>
+      <p class="footnote">Impulsado por LangGraph + LangChain + MCP + Groq · Modo voz manos libres</p>
+    </div>
+  </section>
+
+<script>
+  const API_BASE = "https://agente-flotilla-786255715423.us-central1.run.app";
+  const MODOS = [
+    { path: "/chat-langgraph", label: "Multiagente", status: "LangGraph Multiagente", active: true },
+    { path: "/chat-mcp",       label: "MCP",         status: "MCP + Function Calling", active: true },
+    { path: "/chat",           label: "Clásico",     status: "LangChain Clásico",      active: false },
+  ];
+  let modoIdx = 0;
+
+  const launcherBtn = document.getElementById("launcherBtn");
+  const closeBtn = document.getElementById("closeBtn");
+  const audioBtn = document.getElementById("audioBtn");
+  const audioIconOn = document.getElementById("audioIconOn");
+  const audioIconOff = document.getElementById("audioIconOff");
+  const micBtn = document.getElementById("micBtn");
+  const chatPanel = document.getElementById("chatPanel");
+  const chatBody = document.getElementById("chatBody");
+  const welcomeState = document.getElementById("welcomeState");
+  const chatInput = document.getElementById("chatInput");
+  const sendBtn = document.getElementById("sendBtn");
+  const headerOrb = document.getElementById("headerOrb");
+
+  const modeSwitch = document.getElementById("modeSwitch");
+  const modeSwitchLabel = document.getElementById("modeSwitchLabel");
+  const modeStatusText = document.getElementById("modeStatusText");
+
+  const hostEl = document.getElementById("hostContent");
+  const hostText = document.querySelector(".host-text");
+  const mascotWrap = document.querySelector(".mascot-wrap");
+
+  modeSwitch.addEventListener("click", () => {
+    modoIdx = (modoIdx + 1) % MODOS.length;
+    const modo = MODOS[modoIdx];
+    modeSwitch.classList.toggle("is-graph", modo.active);
+    modeSwitchLabel.textContent = modo.label;
+    modeStatusText.textContent = modo.status;
+  });
+
+  // --- Modo Voz (Web Speech API - $0.00) ---
+  let vozActiva = true;
+  let escuchando = false;
+
+  function limpiarParaVoz(texto) {
+    return texto
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/[#*_`>|]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function detenerVoz() {
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }
+
+  function hablarRespuesta(texto) {
+    if (!vozActiva || !("speechSynthesis" in window)) return;
+    detenerVoz();
+    const utterance = new SpeechSynthesisUtterance(limpiarParaVoz(texto));
+    utterance.lang = "es-MX";
+    utterance.rate = 1.04;
+    window.speechSynthesis.speak(utterance);
+  }
+
+  audioBtn.addEventListener("click", () => {
+    vozActiva = !vozActiva;
+    audioBtn.classList.toggle("muted", !vozActiva);
+    audioIconOn.style.display = vozActiva ? "block" : "none";
+    audioIconOff.style.display = vozActiva ? "none" : "block";
+    audioBtn.title = vozActiva ? "Lectura en voz alta activada" : "Lectura en voz alta silenciada";
+    if (!vozActiva) detenerVoz();
+  });
+
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognition = null;
+
+  if (SpeechRecognition) {
+    recognition = new SpeechRecognition();
+    recognition.lang = "es-MX";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    micBtn.addEventListener("click", () => {
+      if (escuchando) {
+        recognition.stop();
+        return;
+      }
+      detenerVoz();
+      try {
+        recognition.start();
+      } catch (e) {
+        console.warn("No se pudo iniciar el micrófono:", e);
+      }
+    });
+
+    recognition.onstart = () => {
+      escuchando = true;
+      micBtn.classList.add("listening");
+      chatInput.placeholder = "Escuchando... habla ahora";
+    };
+
+    recognition.onresult = (event) => {
+      const transcripcion = event.results[0][0].transcript;
+      if (transcripcion && transcripcion.trim()) {
+        chatInput.value = transcripcion.trim();
+        handleSend();
+      }
+    };
+
+    recognition.onerror = (event) => {
+      console.warn("Error de reconocimiento de voz:", event.error);
+      if (event.error === "not-allowed") {
+        addMessage("error", "Permiso de micrófono denegado. Habilítalo en el candado de la barra de direcciones para usar voz.");
+      }
+    };
+
+    recognition.onend = () => {
+      escuchando = false;
+      micBtn.classList.remove("listening");
+      chatInput.placeholder = "Escribe o toca el micrófono...";
+    };
+  } else {
+    micBtn.style.display = "none";
+  }
+
+  function placeHost() {
+    const root = document.documentElement.style;
+    if (window.innerWidth <= 720) {
+      root.setProperty("--text-x", "0px");
+      root.setProperty("--mascot-x", "0px");
+      root.setProperty("--mascot-y", "0px");
+      return;
+    }
+    const hr = hostEl.getBoundingClientRect();
+    const textX = Math.min(0, window.innerWidth * 0.05 - (hr.left + hostText.offsetLeft));
+    const panelLeft = window.innerWidth - 32 - chatPanel.offsetWidth;
+    const mascotCenter = Math.min(window.innerWidth * 0.5, panelLeft - 24 - mascotWrap.offsetWidth / 2);
+    const mascotX = mascotCenter - (hr.left + mascotWrap.offsetLeft + mascotWrap.offsetWidth / 2);
+    const mascotY = window.innerHeight * 0.6 - (hr.top + mascotWrap.offsetTop + mascotWrap.offsetHeight / 2);
+    root.setProperty("--text-x", Math.round(textX) + "px");
+    root.setProperty("--mascot-x", Math.round(mascotX) + "px");
+    root.setProperty("--mascot-y", Math.round(Math.max(0, mascotY)) + "px");
+  }
+  window.addEventListener("resize", placeHost);
+  placeHost();
+
+  function togglePanel(forceOpen) {
+    const shouldOpen = forceOpen !== undefined ? forceOpen : !chatPanel.classList.contains("open");
+    if (shouldOpen) {
+      placeHost();
+    } else {
+      detenerVoz();
+      if (recognition && escuchando) recognition.stop();
+    }
+    chatPanel.classList.toggle("open", shouldOpen);
+    document.body.classList.toggle("chat-open", shouldOpen);
+    chatPanel.setAttribute("aria-hidden", String(!shouldOpen));
+    if (shouldOpen) setTimeout(() => chatInput.focus(), 200);
+  }
+
+  launcherBtn.addEventListener("click", () => togglePanel());
+  closeBtn.addEventListener("click", () => togglePanel(false));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") togglePanel(false); });
+
+  chatInput.addEventListener("input", () => {
+    chatInput.style.height = "auto";
+    chatInput.style.height = Math.min(chatInput.scrollHeight, 100) + "px";
+  });
+  chatInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSend(); }
+  });
+  sendBtn.addEventListener("click", handleSend);
+
+  document.querySelectorAll(".chip").forEach((chip) => {
+    chip.addEventListener("click", () => { chatInput.value = chip.dataset.q; handleSend(); });
+  });
+
+  function addMessage(role, text, traceText) {
+    if (welcomeState) welcomeState.remove();
+    const row = document.createElement("div");
+    row.className = "msg-row " + role;
+    if (role !== "user") {
+      const avatar = document.createElement("div");
+      avatar.className = "avatar";
+      row.appendChild(avatar);
+    }
+    const col = document.createElement("div");
+    col.className = "msg-col";
+
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.textContent = text;
+    col.appendChild(bubble);
+
+    if (traceText) {
+      const trace = document.createElement("div");
+      trace.className = "trace-tag";
+      trace.textContent = traceText;
+      col.appendChild(trace);
     }
 
+    row.appendChild(col);
+    chatBody.appendChild(row);
+    chatBody.scrollTop = chatBody.scrollHeight;
+    return row;
+  }
 
-# ==========================================
-# 4. ENDPOINT /chat (Orquestación LangChain Clásica)
-# ==========================================
-@app.post("/chat", response_model=RespuestaChat)
-async def endpoint_chat(peticion: PeticionChat):
-    ruta_ejecutada = []
-    logger.info("Nueva peticion en /chat (LangChain): '%s'", peticion.mensaje)
+  function addTyping() {
+    const row = document.createElement("div");
+    row.className = "msg-row assistant";
+    row.id = "typingRow";
+    const avatar = document.createElement("div");
+    avatar.className = "avatar";
+    const bubble = document.createElement("div");
+    bubble.className = "bubble typing";
+    bubble.innerHTML = "<span></span><span></span><span></span>";
+    row.appendChild(avatar);
+    row.appendChild(bubble);
+    chatBody.appendChild(row);
+    chatBody.scrollTop = chatBody.scrollHeight;
+  }
+  function removeTyping() {
+    const row = document.getElementById("typingRow");
+    if (row) row.remove();
+  }
 
-    # 1) Clasificación de intención con Naive Bayes
-    res_bayes = tool_clasificar_intencion.invoke({"mensaje": peticion.mensaje})
-    ruta_ejecutada.append("clasificador_bayes")
+  const historial = [];
 
-    if res_bayes["ok"] and res_bayes["resultado"]:
-        intencion = res_bayes["resultado"].get("intencion", "incierto")
-        confianza = res_bayes["resultado"].get("confianza", 0.0)
-    else:
-        intencion = "incierto"
-        confianza = 0.0
+  async function handleSend() {
+    const text = chatInput.value.trim();
+    if (!text) return;
+    chatInput.value = "";
+    chatInput.style.height = "auto";
+    sendBtn.disabled = true;
+    detenerVoz();
 
-    # Variables por defecto para el prompt de LangChain
-    analisis_pln = "No requerido para esta intención."
-    reglas_activadas: List[str] = []
-    directivas_sbr: List[str] = []
-    contexto_rag = "Sin contexto adicional requerido."
+    addMessage("user", text);
+    addTyping();
+    headerOrb.classList.add("thinking");
 
-    # 2) Si es alerta de flotilla -> ejecuta PLN + Motor de Reglas (SBR)
-    if intencion == "alerta_flotilla":
-        res_pln = tool_analizar_pln.invoke({"texto_usuario": peticion.mensaje})
-        ruta_ejecutada.append("herramienta_pln")
-        analisis_pln = str(res_pln["resultado"]) if res_pln["ok"] else (res_pln["error"] or "N/A")
+    const modoActual = MODOS[modoIdx];
+    const endpoint = API_BASE + modoActual.path;
 
-        res_sbr = tool_evaluar_sbr.invoke({"datos_alerta": peticion.mensaje})
-        ruta_ejecutada.append("motor_sbr")
-        if res_sbr["ok"] and res_sbr["resultado"]:
-            reglas_activadas = res_sbr["resultado"].get("reglas_activadas", [])
-            directivas_sbr = res_sbr["resultado"].get("directivas_negocio", [])
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mensaje: text, historial: historial }),
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      const reply =
+        data.respuesta ?? data.response ?? data.reply ?? data.answer ?? data.message ??
+        (typeof data === "string" ? data : JSON.stringify(data));
 
-    # 3) Si está dentro del dominio -> consulta base vectorial (RAG en Supabase)
-    if intencion in ("alerta_flotilla", "info_fatiga"):
-        res_rag = tool_consultar_rag.invoke({"consulta": peticion.mensaje})
-        ruta_ejecutada.append("retriever_rag")
-        if res_rag["ok"] and res_rag["resultado"]:
-            fragmentos = [
-                f"- {doc.page_content[:300]}" if hasattr(doc, "page_content") else str(doc)
-                for doc in res_rag["resultado"][:2]
-            ]
-            contexto_rag = "\n".join(fragmentos) if fragmentos else "Sin fragmentos relevantes."
+      let traceText = "";
+      if (Array.isArray(data.ruta_ejecutada) && data.ruta_ejecutada.length > 0) {
+        traceText = `${modoActual.label} · ${data.ruta_ejecutada.join(" → ")}`;
+      } else if (Array.isArray(data.herramientas_usadas)) {
+        const tools = data.herramientas_usadas.length > 0 ? data.herramientas_usadas.join(", ") : "sin tools";
+        traceText = `${modoActual.label} · ${tools}`;
+      }
 
-    # 4) Reconstruir memoria conversacional de la sesión
-    memoria_langchain = []
-    for msg in peticion.historial or []:
-        if msg.rol == "usuario":
-            memoria_langchain.append(HumanMessage(content=msg.contenido))
-        elif msg.rol == "asistente":
-            memoria_langchain.append(AIMessage(content=msg.contenido))
-
-    # 5) Invocar la cadena de LangChain (Prompt + Groq)
-    ruta_ejecutada.append("cadena_langchain_groq")
-    try:
-        resultado = await cadena.ainvoke({
-            "nota_ruta": NOTAS_RUTA.get(intencion, NOTAS_RUTA["incierto"]),
-            "analisis_pln": analisis_pln,
-            "reglas_sbr": "\n".join(f"- {d}" for d in directivas_sbr) if directivas_sbr else "Ninguna regla crítica activada.",
-            "contexto_rag": contexto_rag,
-            "historial": memoria_langchain,
-            "entrada": peticion.mensaje,
-        })
-        respuesta_texto = resultado.content
-    except Exception as exc:
-        logger.warning("Fallback local por error en LLM: %s", exc)
-        respuesta_texto = (
-            f"Atención operativa ({intencion}). "
-            f"{'; '.join(directivas_sbr) if directivas_sbr else 'Por favor consulta el protocolo de seguridad vial.'}"
-        )
-
-    # 6) Validación de seguridad para emergencias de fatiga
-    if "R1_EMERGENCIA_FATIGA" in reglas_activadas and "detener" not in respuesta_texto.lower():
-        respuesta_texto += "\n\n[SEGURIDAD]: Prioridad alta — detén el vehículo de inmediato en una zona segura."
-    ruta_ejecutada.append("validador_seguridad")
-
-    return RespuestaChat(
-        respuesta=respuesta_texto,
-        conversacion_id=peticion.conversacion_id,
-        intencion=intencion,
-        confianza=confianza,
-        reglas_activadas=reglas_activadas,
-        ruta_ejecutada=ruta_ejecutada,
-    )
-
-
-# ==========================================
-# 5. ENDPOINT /chat-langgraph (Orquestación Multiagente)
-# ==========================================
-@app.post("/chat-langgraph", response_model=RespuestaChat)
-async def endpoint_chat_langgraph(peticion: PeticionChat):
-    logger.info("Nueva peticion en /chat-langgraph (Multiagente): '%s'", peticion.mensaje)
-    estado_inicial = {
-        "mensaje_usuario": peticion.mensaje,
-        "historial": [m.model_dump() for m in (peticion.historial or [])],
-        "ruta_ejecutada": [],
+      removeTyping();
+      addMessage("assistant", reply, traceText);
+      hablarRespuesta(reply);
+      historial.push({ rol: "usuario", contenido: text });
+      historial.push({ rol: "asistente", contenido: reply });
+    } catch (err) {
+      removeTyping();
+      addMessage("error", "No pude conectar con el servidor. Verifica que el backend esté corriendo en " + endpoint + ".");
+    } finally {
+      headerOrb.classList.remove("thinking");
+      sendBtn.disabled = false;
     }
-    estado_final = await asyncio.to_thread(grafo_agente.invoke, estado_inicial)
-    reglas_activadas = (estado_final.get("resultado_sbr") or {}).get("reglas_activadas", [])
-
-    return RespuestaChat(
-        respuesta=estado_final.get("respuesta_final", "No se pudo generar respuesta."),
-        conversacion_id=peticion.conversacion_id,
-        intencion=estado_final.get("intencion"),
-        confianza=estado_final.get("confianza"),
-        reglas_activadas=reglas_activadas,
-        ruta_ejecutada=estado_final.get("ruta_ejecutada", []),
-    )
-
-
-# ==========================================
-# 6. ENDPOINT /chat-mcp (Function Calling + MCP)
-# ==========================================
-@app.post("/chat-mcp", response_model=RespuestaMCP)
-async def endpoint_chat_mcp(peticion: PeticionChat):
-    logger.info("Nueva peticion en /chat-mcp: '%s'", peticion.mensaje)
-    resultado = await ejecutar_agente_langchain(peticion.mensaje)
-    return RespuestaMCP(
-        respuesta=resultado.get("respuesta", "Sin respuesta."),
-        herramientas_usadas=resultado.get("herramientas_usadas", []),
-    )
+  }
+</script>
+</body>
+</html>
