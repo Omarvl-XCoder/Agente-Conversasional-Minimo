@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from typing import List, Optional
@@ -10,8 +11,9 @@ from pydantic import BaseModel
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.messages import HumanMessage, AIMessage
-from orquestador_langchain import ejecutar_agente_langchain
 
+from grafo_multiagente import grafo_agente
+from orquestador_langchain import ejecutar_agente_langchain
 from herramientas_agente import (
     tool_analizar_pln,
     tool_clasificar_intencion,
@@ -25,12 +27,12 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
-logger = logging.getLogger("AgenteFlotilla.LangChain")
+logger = logging.getLogger("AgenteFlotilla.API")
 
 # ==========================================
 # 1. CREACIÓN DEL MICROSERVICIO (FastAPI)
 # ==========================================
-app = FastAPI(title="Agente Conversacional (LangChain)")
+app = FastAPI(title="Agente Conversacional (LangChain + LangGraph + MCP)")
 
 app.add_middleware(
     CORSMiddleware,
@@ -41,7 +43,7 @@ app.add_middleware(
 )
 
 # ==========================================
-# 2. CONFIGURACIÓN DEL AGENTE (LangChain + Groq)
+# 2. CONFIGURACIÓN DEL AGENTE CLÁSICO (LangChain + Groq)
 # ==========================================
 llm = ChatGroq(
     groq_api_key=os.getenv("API_KEY_GROQ") or os.getenv("GROQ_API_KEY"),
@@ -100,21 +102,27 @@ class RespuestaChat(BaseModel):
     ruta_ejecutada: Optional[List[str]] = []
 
 
+class RespuestaMCP(BaseModel):
+    respuesta: str
+    herramientas_usadas: List[str] = []
+
+
 @app.get("/")
 def ruta_raiz():
     return {
         "estado": "Servidor activo",
-        "mensaje": "Bienvenido al Agente de Flotillas (LangChain + FastAPI)",
+        "rutas": ["/chat", "/chat-langgraph", "/chat-mcp"],
+        "mensaje": "Agente de Flotillas (FastAPI + LangChain + LangGraph Multiagente + MCP)",
     }
 
 
 # ==========================================
-# 4. ENDPOINT /chat (Orquestación LangChain Puro)
+# 4. ENDPOINT /chat (Orquestación LangChain Clásica)
 # ==========================================
 @app.post("/chat", response_model=RespuestaChat)
 async def endpoint_chat(peticion: PeticionChat):
     ruta_ejecutada = []
-    logger.info("Nueva peticion en /chat: '%s'", peticion.mensaje)
+    logger.info("Nueva peticion en /chat (LangChain): '%s'", peticion.mensaje)
 
     # 1) Clasificación de intención con Naive Bayes
     res_bayes = tool_clasificar_intencion.invoke({"mensaje": peticion.mensaje})
@@ -196,11 +204,35 @@ async def endpoint_chat(peticion: PeticionChat):
         reglas_activadas=reglas_activadas,
         ruta_ejecutada=ruta_ejecutada,
     )
-class RespuestaMCP(BaseModel):
-    respuesta: str
-    herramientas_usadas: List[str] = []
 
 
+# ==========================================
+# 5. ENDPOINT /chat-langgraph (Orquestación Multiagente)
+# ==========================================
+@app.post("/chat-langgraph", response_model=RespuestaChat)
+async def endpoint_chat_langgraph(peticion: PeticionChat):
+    logger.info("Nueva peticion en /chat-langgraph (Multiagente): '%s'", peticion.mensaje)
+    estado_inicial = {
+        "mensaje_usuario": peticion.mensaje,
+        "historial": [m.model_dump() for m in (peticion.historial or [])],
+        "ruta_ejecutada": [],
+    }
+    estado_final = await asyncio.to_thread(grafo_agente.invoke, estado_inicial)
+    reglas_activadas = (estado_final.get("resultado_sbr") or {}).get("reglas_activadas", [])
+
+    return RespuestaChat(
+        respuesta=estado_final.get("respuesta_final", "No se pudo generar respuesta."),
+        conversacion_id=peticion.conversacion_id,
+        intencion=estado_final.get("intencion"),
+        confianza=estado_final.get("confianza"),
+        reglas_activadas=reglas_activadas,
+        ruta_ejecutada=estado_final.get("ruta_ejecutada", []),
+    )
+
+
+# ==========================================
+# 6. ENDPOINT /chat-mcp (Function Calling + MCP)
+# ==========================================
 @app.post("/chat-mcp", response_model=RespuestaMCP)
 async def endpoint_chat_mcp(peticion: PeticionChat):
     logger.info("Nueva peticion en /chat-mcp: '%s'", peticion.mensaje)

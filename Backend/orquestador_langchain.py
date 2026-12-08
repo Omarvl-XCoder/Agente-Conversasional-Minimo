@@ -9,8 +9,8 @@ from mcp.client.stdio import stdio_client
 load_dotenv()
 
 llm = ChatGroq(
-    groq_api_key=os.getenv("API_KEY_GROQ"),
-    model="openai/gpt-oss-20b",
+    groq_api_key=os.getenv("API_KEY_GROQ") or os.getenv("GROQ_API_KEY"),
+    model_name=os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"),
     temperature=0.2,
     max_tokens=800,
 )

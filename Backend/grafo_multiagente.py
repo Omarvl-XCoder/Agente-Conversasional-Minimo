@@ -2,6 +2,7 @@
 SCRUM-46, SCRUM-47 & SCRUM-53: Orquestacion multiagente con LangGraph,
 estado compartido, aristas condicionales y trazabilidad en logs.
 """
+from functools import lru_cache
 import logging
 import os
 from typing import List, Literal, Optional, TypedDict
@@ -9,7 +10,6 @@ from typing import List, Literal, Optional, TypedDict
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
-from functools import lru_cache
 
 from herramientas_agente import (
     tool_analizar_pln,
@@ -34,8 +34,9 @@ logger = logging.getLogger("AgenteFlotilla.LangGraph")
 
 
 # 1. ESTADO COMPARTIDO DEL GRAFO (SCRUM-46)
-class EstadoMultiagente(TypedDict):
+class EstadoMultiagente(TypedDict, total=False):
     mensaje_usuario: str
+    historial: List[dict]
     intencion: str
     confianza: float
     analisis_pln: Optional[str]
@@ -106,24 +107,32 @@ def agente_rag(state: EstadoMultiagente) -> dict:
 
 
 def agente_sintetizador(state: EstadoMultiagente) -> dict:
-    """Genera el borrador de respuesta integrando SBR, PLN y RAG mediante Groq."""
+    """Genera el borrador de respuesta integrando SBR, PLN, RAG e historial mediante Groq."""
     logger.info("[NODO:SINTETIZADOR] Generando borrador con LLM...")
     directivas = (state.get("resultado_sbr") or {}).get("directivas_negocio", [])
+    historial_items = state.get("historial") or []
+    historial_txt = "\n".join(
+        f"{m.get('rol', 'usuario')}: {m.get('contenido', '')}"
+        for m in historial_items[-6:]
+    ) or "Sin historial previo."
+
     prompt = (
         "Eres el asistente oficial de monitoreo de fatiga y flotillas (AgenteP).\n"
+        f"Historial reciente:\n{historial_txt}\n\n"
         f"Mensaje del usuario: {state['mensaje_usuario']}\n"
         f"Intencion: {state['intencion']}\n"
         f"Analisis PLN: {state.get('analisis_pln') or 'N/A'}\n"
         f"Directivas SBR obligatorias: {directivas}\n"
         f"Contexto RAG:\n{state.get('contexto_rag') or 'N/A'}\n\n"
-        "Responde de forma clara, breve y operativa en español."
+        "Responde de forma clara, breve y operativa en español (piensa que el conductor puede escucharte en voz alta)."
     )
 
     try:
         llm = ChatGroq(
-            model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
+            groq_api_key=os.getenv("API_KEY_GROQ") or os.getenv("GROQ_API_KEY"),
+            model_name=os.getenv("GROQ_MODEL", "llama-3.1-8b-instant"),
             temperature=0.2,
-            max_tokens=300,
+            max_tokens=400,
         )
         borrador = llm.invoke(prompt).content
     except Exception as exc:
@@ -148,7 +157,10 @@ def agente_validador(state: EstadoMultiagente) -> dict:
     if "R1_EMERGENCIA_FATIGA" in reglas and "detener" not in respuesta.lower():
         respuesta += "\n\n[VALIDACION SEGURIDAD]: Prioridad alta — detenga el vehiculo en una zona segura."
 
-    logger.info("[NODO:VALIDADOR] Respuesta aprobada. Ruta total: %s", " -> ".join(state["ruta_ejecutada"] + ["agente_validador"]))
+    logger.info(
+        "[NODO:VALIDADOR] Respuesta aprobada. Ruta total: %s",
+        " -> ".join(state["ruta_ejecutada"] + ["agente_validador"]),
+    )
     return {
         "respuesta_final": respuesta,
         "ruta_ejecutada": state["ruta_ejecutada"] + ["agente_validador"],
@@ -180,9 +192,10 @@ def enrutar_por_intencion(
         return "agente_rag"
     return "agente_salida_rapida"
 
+
 @lru_cache(maxsize=128)
 def consultar_grafo_con_cache(mensaje: str) -> dict:
-    return grafo_agente.invoke({"mensaje_usuario": mensaje, "ruta_ejecutada": []})
+    return grafo_agente.invoke({"mensaje_usuario": mensaje, "historial": [], "ruta_ejecutada": []})
 
 
 # 4. CONSTRUCCION Y COMPILACION DEL GRAFO
@@ -226,6 +239,6 @@ if __name__ == "__main__":
     ]
     for i, msg in enumerate(pruebas, 1):
         print(f"\n================ PRUEBA {i} ================")
-        estado_final = grafo_agente.invoke({"mensaje_usuario": msg, "ruta_ejecutada": []})
+        estado_final = grafo_agente.invoke({"mensaje_usuario": msg, "historial": [], "ruta_ejecutada": []})
         print("Ruta ejecutada:", " -> ".join(estado_final["ruta_ejecutada"]))
         print("Respuesta final:\n", estado_final["respuesta_final"])
