@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.messages import HumanMessage, AIMessage
+from orquestador_langchain import ejecutar_agente_langchain
 
 from herramientas_agente import (
     tool_analizar_pln,
@@ -194,4 +195,17 @@ async def endpoint_chat(peticion: PeticionChat):
         confianza=confianza,
         reglas_activadas=reglas_activadas,
         ruta_ejecutada=ruta_ejecutada,
+    )
+class RespuestaMCP(BaseModel):
+    respuesta: str
+    herramientas_usadas: List[str] = []
+
+
+@app.post("/chat-mcp", response_model=RespuestaMCP)
+async def endpoint_chat_mcp(peticion: PeticionChat):
+    logger.info("Nueva peticion en /chat-mcp: '%s'", peticion.mensaje)
+    resultado = await ejecutar_agente_langchain(peticion.mensaje)
+    return RespuestaMCP(
+        respuesta=resultado.get("respuesta", "Sin respuesta."),
+        herramientas_usadas=resultado.get("herramientas_usadas", []),
     )
